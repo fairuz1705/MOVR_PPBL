@@ -1,12 +1,23 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 
 class WishlistService {
-  final String baseUrl = kIsWeb
-      ? "http://127.0.0.1:8000/api/v1"
-      : "http://10.0.0.2:8000/api/v1";
+  final String baseUrl = _getBaseUrl();
+
+  static String _getBaseUrl() {
+    if (kIsWeb) {
+      return "http://127.0.0.1:8000/api/v1";
+    } else if (Platform.isAndroid) {
+      return "http://10.0.2.2:8000/api/v1";
+    } else if (Platform.isIOS) {
+      return "http://127.0.0.1:8000/api/v1";
+    } else {
+      return "http://192.168.1.5:8000/api/v1";
+    }
+  }
 
   // Get authentication token
   Future<String?> _getToken() async {
@@ -20,10 +31,7 @@ class WishlistService {
     final token = await _getToken();
     if (token == null) {
       // If no token, return basic headers without auth (for fallback)
-      return {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      };
+      return {'Content-Type': 'application/json', 'Accept': 'application/json'};
     }
     return {
       'Content-Type': 'application/json',
@@ -49,7 +57,7 @@ class WishlistService {
         throw Exception('Gagal memuat wishlist: ${response.statusCode}');
       }
     } catch (e) {
-      print("Error getting wishlist from API: $e");
+      debugPrint("Error getting wishlist from API: $e");
       throw Exception('Gagal memuat wishlist: $e');
     }
   }
@@ -61,9 +69,7 @@ class WishlistService {
       final response = await http.post(
         Uri.parse('$baseUrl/favorites'),
         headers: headers,
-        body: json.encode({
-          'product_id': productId,
-        }),
+        body: json.encode({'product_id': productId}),
       );
 
       if (response.statusCode == 201 || response.statusCode == 200) {
@@ -74,7 +80,7 @@ class WishlistService {
         throw Exception(error['message'] ?? 'Gagal menambahkan ke wishlist');
       }
     } catch (e) {
-      print("Error adding to wishlist via API: $e");
+      debugPrint("Error adding to wishlist via API: $e");
       throw Exception('Gagal menambahkan ke wishlist: $e');
     }
   }
@@ -97,7 +103,7 @@ class WishlistService {
         throw Exception('Gagal menghapus dari wishlist');
       }
     } catch (e) {
-      print("Error removing from wishlist via API: $e");
+      debugPrint("Error removing from wishlist via API: $e");
       throw Exception('Gagal menghapus dari wishlist: $e');
     }
   }
@@ -118,7 +124,7 @@ class WishlistService {
         throw Exception('Gagal menghapus favorit');
       }
     } catch (e) {
-      print("Error removing favorite via API: $e");
+      debugPrint("Error removing favorite via API: $e");
       throw Exception('Gagal menghapus favorit: $e');
     }
   }
@@ -139,7 +145,7 @@ class WishlistService {
         throw Exception('Gagal menghapus semua favorit');
       }
     } catch (e) {
-      print("Error clearing favorites via API: $e");
+      debugPrint("Error clearing favorites via API: $e");
       throw Exception('Gagal menghapus semua favorit: $e');
     }
   }
@@ -159,7 +165,7 @@ class WishlistService {
       }
       return false;
     } catch (e) {
-      print("Error checking wishlist status via API: $e");
+      debugPrint("Error checking wishlist status via API: $e");
       throw Exception('Gagal mengecek status wishlist: $e');
     }
   }

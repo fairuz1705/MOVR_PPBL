@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
-import 'models/address_model.dart'; // Pastikan path ini benar
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+import 'package:latlong2/latlong.dart';
+import 'models/address_model.dart';
+import 'map_picker_page.dart';
+import 'services/language_service.dart';
 
 class AddAddressPage extends StatefulWidget {
   final Function(Address)? onAddressAdded;
@@ -13,20 +18,90 @@ class AddAddressPage extends StatefulWidget {
 class _AddAddressPageState extends State<AddAddressPage> {
   final TextEditingController labelController = TextEditingController();
   final TextEditingController nameController = TextEditingController();
-  final TextEditingController provinceController = TextEditingController();
-  final TextEditingController cityController = TextEditingController();
-  final TextEditingController districtController = TextEditingController();
-  // GANTI KELURAHAN JADI KODE POS AGAR SESUAI MODEL
+  final TextEditingController phoneController = TextEditingController();
   final TextEditingController postalCodeController = TextEditingController();
   final TextEditingController addressController = TextEditingController();
+
+  // Selected Region Data
+  Map<String, dynamic>? selectedProvince;
+  Map<String, dynamic>? selectedRegency;
+  Map<String, dynamic>? selectedDistrict;
+
+  // Region Lists
+  List<dynamic> provinces = [];
+  List<dynamic> regencies = [];
+  List<dynamic> districts = [];
+
+  bool isLoadingProvinces = true;
+  bool isLoadingRegencies = false;
+  bool isLoadingDistricts = false;
+
+  // Map Data
+  LatLng? _selectedLatLng;
+  String _mapAddressString = "";
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchProvinces();
+  }
+
+  Future<void> _fetchProvinces() async {
+    try {
+      final response = await http.get(Uri.parse('https://www.emsifa.com/api-wilayah-indonesia/api/provinces.json'));
+      if (response.statusCode == 200) {
+        setState(() {
+          provinces = json.decode(response.body);
+          isLoadingProvinces = false;
+        });
+      }
+    } catch (e) {
+      setState(() => isLoadingProvinces = false);
+    }
+  }
+
+  Future<void> _fetchRegencies(String provinceId) async {
+    setState(() {
+      isLoadingRegencies = true;
+      regencies = [];
+      districts = [];
+      selectedRegency = null;
+      selectedDistrict = null;
+    });
+    try {
+      final response = await http.get(Uri.parse('https://www.emsifa.com/api-wilayah-indonesia/api/regencies/$provinceId.json'));
+      if (response.statusCode == 200) {
+        setState(() {
+          regencies = json.decode(response.body);
+        });
+      }
+    } finally {
+      setState(() => isLoadingRegencies = false);
+    }
+  }
+
+  Future<void> _fetchDistricts(String regencyId) async {
+    setState(() {
+      isLoadingDistricts = true;
+      districts = [];
+      selectedDistrict = null;
+    });
+    try {
+      final response = await http.get(Uri.parse('https://www.emsifa.com/api-wilayah-indonesia/api/districts/$regencyId.json'));
+      if (response.statusCode == 200) {
+        setState(() {
+          districts = json.decode(response.body);
+        });
+      }
+    } finally {
+      setState(() => isLoadingDistricts = false);
+    }
+  }
 
   @override
   void dispose() {
     labelController.dispose();
     nameController.dispose();
-    provinceController.dispose();
-    cityController.dispose();
-    districtController.dispose();
     postalCodeController.dispose();
     addressController.dispose();
     super.dispose();
@@ -42,9 +117,9 @@ class _AddAddressPageState extends State<AddAddressPage> {
           icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
-          'Tambah Alamat',
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        title: Text(
+          AppLocalizations.translate('add_address'),
+          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
       ),
@@ -54,82 +129,143 @@ class _AddAddressPageState extends State<AddAddressPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Isi Detail Alamat',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              Text(
+                AppLocalizations.translate('fill_address_details'),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
-
               const SizedBox(height: 24),
 
-              // Label Alamat
               _buildInputField(
-                label: 'Label Alamat',
+                label: AppLocalizations.translate('address_label'),
                 controller: labelController,
-                hintText: 'Contoh: Rumah, Kantor, Kosan',
+                hintText: AppLocalizations.translate('label_placeholder'),
               ),
-
               const SizedBox(height: 16),
 
-              // Nama Penerima
               _buildInputField(
-                label: 'Nama Penerima',
+                label: AppLocalizations.translate('recipient_name'),
                 controller: nameController,
-                hintText: 'Masukkan nama penerima',
+                hintText: AppLocalizations.translate('enter_recipient_name'),
               ),
-
               const SizedBox(height: 16),
 
-              // Provinsi
               _buildInputField(
-                label: 'Provinsi',
-                controller: provinceController,
-                hintText: 'Masukkan nama provinsi',
+                label: AppLocalizations.translate('phone_number'),
+                controller: phoneController,
+                hintText: AppLocalizations.translate('enter_phone_number'),
+                keyboardType: TextInputType.phone,
               ),
-
               const SizedBox(height: 16),
 
-              // Kabupaten/Kota
-              _buildInputField(
-                label: 'Kabupaten/Kota',
-                controller: cityController,
-                hintText: 'Masukkan kabupaten/kota',
+              // === MAP PICKER ===
+              Text(AppLocalizations.translate('map_location'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: () async {
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => MapPickerPage(initialLocation: _selectedLatLng),
+                    ),
+                  );
+                  if (result != null) {
+                    setState(() {
+                      _selectedLatLng = result['latLng'];
+                      _mapAddressString = result['address'];
+                      if (addressController.text.isEmpty) {
+                        addressController.text = _mapAddressString;
+                      }
+                    });
+                  }
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF2F2F2),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _selectedLatLng != null ? Colors.green : Colors.transparent),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.map, color: _selectedLatLng != null ? Colors.green : Colors.grey),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _selectedLatLng != null ? "${AppLocalizations.translate('selected_location')}:\n$_mapAddressString" : AppLocalizations.translate('pick_location_map'),
+                          style: TextStyle(color: _selectedLatLng != null ? Colors.black87 : Colors.grey.shade600),
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right, color: Colors.grey),
+                    ],
+                  ),
+                ),
               ),
-
               const SizedBox(height: 16),
 
-              // Kecamatan
-              _buildInputField(
-                label: 'Kecamatan',
-                controller: districtController,
-                hintText: 'Masukkan kecamatan',
+              // === DROPDOWNS ===
+              _buildDropdown(
+                label: AppLocalizations.translate('province'),
+                hint: isLoadingProvinces ? AppLocalizations.translate('loading_provinces') : AppLocalizations.translate('select_province'),
+                value: selectedProvince,
+                items: provinces,
+                onChanged: (val) {
+                  setState(() {
+                    selectedProvince = val;
+                    _fetchRegencies(val['id']);
+                  });
+                },
               ),
-
               const SizedBox(height: 16),
 
-              // Kode Pos (PENGGANTI KELURAHAN)
+              _buildDropdown(
+                label: AppLocalizations.translate('city_regency'),
+                hint: isLoadingRegencies ? AppLocalizations.translate('loading_cities') : AppLocalizations.translate('select_city'),
+                value: selectedRegency,
+                items: regencies,
+                onChanged: (val) {
+                  setState(() {
+                    selectedRegency = val;
+                    _fetchDistricts(val['id']);
+                  });
+                },
+              ),
+              const SizedBox(height: 16),
+
+              _buildDropdown(
+                label: AppLocalizations.translate('district'),
+                hint: isLoadingDistricts ? AppLocalizations.translate('loading_districts') : AppLocalizations.translate('select_district'),
+                value: selectedDistrict,
+                items: districts,
+                onChanged: (val) {
+                  setState(() {
+                    selectedDistrict = val;
+                  });
+                },
+              ),
+              const SizedBox(height: 16),
+
               _buildInputField(
-                label: 'Kode Pos',
+                label: AppLocalizations.translate('postal_code'),
                 controller: postalCodeController,
-                hintText: 'Masukkan kode pos',
+                hintText: AppLocalizations.translate('enter_postal_code'),
                 keyboardType: TextInputType.number,
               ),
-
               const SizedBox(height: 16),
 
-              // Alamat Lengkap
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Alamat Lengkap (Jalan, No. Rumah, RT/RW)',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  Text(
+                    AppLocalizations.translate('full_address_label'),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: addressController,
                     maxLines: 3,
                     decoration: InputDecoration(
-                      hintText: 'Contoh: Jl. Sukabiryu No. 10, RT 01/02',
+                      hintText: AppLocalizations.translate('address_placeholder'),
                       filled: true,
                       fillColor: const Color(0xFFF2F2F2),
                       border: OutlineInputBorder(
@@ -141,72 +277,99 @@ class _AddAddressPageState extends State<AddAddressPage> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 32),
 
-              // TOMBOL SIMPAN
               SizedBox(
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
                   onPressed: () {
-                    // Validasi Input
                     if (labelController.text.isEmpty ||
                         nameController.text.isEmpty ||
-                        provinceController.text.isEmpty ||
-                        cityController.text.isEmpty ||
-                        districtController.text.isEmpty ||
+                        phoneController.text.isEmpty ||
+                        selectedProvince == null ||
+                        selectedRegency == null ||
+                        selectedDistrict == null ||
                         postalCodeController.text.isEmpty ||
                         addressController.text.isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Harap isi semua kolom'),
-                          duration: Duration(seconds: 2),
-                        ),
+                        SnackBar(content: Text(AppLocalizations.translate('fill_all_fields'))),
                       );
                       return;
                     }
 
-                    // MEMBUAT OBJEK ADDRESS (SESUAI MODEL TERBARU)
                     final newAddress = Address(
                       label: labelController.text,
                       name: nameController.text,
-                      province: provinceController.text,
-                      city: cityController.text,
-                      district: districtController.text,
+                      phone: phoneController.text,
+                      province: selectedProvince!['name'],
+                      city: selectedRegency!['name'],
+                      district: selectedDistrict!['name'],
                       postalCode: postalCodeController.text, 
                       fullAddress: addressController.text,
+                      latitude: _selectedLatLng?.latitude,
+                      longitude: _selectedLatLng?.longitude,
                     );
 
-                    // Kirim data balik ke ProfilePage
                     if (widget.onAddressAdded != null) {
                       widget.onAddressAdded!(newAddress);
                     }
-
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Alamat berhasil disimpan')),
+                      SnackBar(content: Text(AppLocalizations.translate('address_saved'))),
                     );
-
                     Navigator.pop(context);
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text(
-                    'Simpan Alamat',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
+                  child: Text(AppLocalizations.translate('save_address'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                 ),
               ),
-
               const SizedBox(height: 16),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildDropdown({
+    required String label,
+    required String hint,
+    required Map<String, dynamic>? value,
+    required List<dynamic> items,
+    required Function(Map<String, dynamic>) onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF2F2F2),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<Map<String, dynamic>>(
+              isExpanded: true,
+              hint: Text(hint),
+              value: value,
+              items: items.map<DropdownMenuItem<Map<String, dynamic>>>((dynamic item) {
+                return DropdownMenuItem<Map<String, dynamic>>(
+                  value: item,
+                  child: Text(item['name']),
+                );
+              }).toList(),
+              onChanged: (val) {
+                if (val != null) onChanged(val);
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -219,10 +382,7 @@ class _AddAddressPageState extends State<AddAddressPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-        ),
+        Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         TextField(
           controller: controller,
@@ -231,10 +391,7 @@ class _AddAddressPageState extends State<AddAddressPage> {
             hintText: hintText,
             filled: true,
             fillColor: const Color(0xFFF2F2F2),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide.none,
-            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           ),
         ),

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
-import 'login_page.dart'; // Import halaman login
+import 'welcome_page.dart';
+import 'services/language_service.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await LanguageService.instance.initLanguage();
   runApp(const MovrApp());
 }
 
@@ -10,16 +13,19 @@ class MovrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'MOVR',
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-        scaffoldBackgroundColor: Colors.white,
-        // Gunakan font default yang bersih atau Google Fonts jika mau
-      ),
-      // Set home ke LoginPage
-      home: const LoginPage(), 
-      debugShowCheckedModeBanner: false,
+    return ValueListenableBuilder<String>(
+      valueListenable: LanguageService.instance.localeNotifier,
+      builder: (context, locale, child) {
+        return MaterialApp(
+          title: 'MOVR',
+          theme: ThemeData(
+            primaryColor: const Color(0xFF63A2BB),
+            scaffoldBackgroundColor: Colors.white,
+          ),
+          home: const WelcomePage(),
+          debugShowCheckedModeBanner: false,
+        );
+      },
     );
   }
 }

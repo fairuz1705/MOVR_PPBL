@@ -1,158 +1,333 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
-
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiService {
-  final String baseUrl = "https://fakestoreapi.com";
+  final String baseUrl = _getBaseUrl();
+  final String baseImageUrl = _getBaseImageUrl();
 
-  // 1. GET: Ambil Semua Produk
+  static String _getBaseUrl() {
+    if (kIsWeb) {
+      return "http://127.0.0.1:8000/api/v1";
+    } else if (Platform.isAndroid) {
+      return "http://10.0.2.2:8000/api/v1";
+    } else if (Platform.isIOS) {
+      return "http://127.0.0.1:8000/api/v1";
+    } else {
+      return "http://192.168.1.5:8000/api/v1";
+    }
+  }
+
+  static String _getBaseImageUrl() {
+    if (kIsWeb) {
+      return "http://127.0.0.1:8000/storage/products/";
+    } else if (Platform.isAndroid) {
+      return "http://10.0.2.2:8000/storage/products/";
+    } else if (Platform.isIOS) {
+      return "http://127.0.0.1:8000/storage/products/";
+    } else {
+      return "http://192.168.1.5:8000/storage/products/";
+    }
+  }
+
+  Future<Map<String, String>> _getHeaders() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('access_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
+  // 1. GET: Ambil Semua Produk (Proteksi Format HTML Menggunakan Substring)
   Future<List<dynamic>> getAllProducts() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/products'));
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('access_token');
+
+      final response = await http.get(
+        Uri.parse('$baseUrl/products'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
+      );
+
+      debugPrint('--- DEBUG GET PRODUCTS ---');
+      debugPrint('URL yang ditembak: $baseUrl/products');
+      debugPrint('Status Code Produk: ${response.statusCode}');
+
+      // PERBAIKAN OTOMATIS: Menggunakan substring yang valid untuk tipe data String
+      if (response.body.startsWith('<!doctype') ||
+          response.body.startsWith('<html')) {
+        debugPrint('Kritis: Server mengirim HTML balik, bukan JSON!');
+        String potonganHtml = response.body.length > 200
+            ? response.body.substring(0, 200)
+            : response.body;
+        debugPrint('Potongan Isi HTML: $potonganHtml...');
+        throw Exception(
+          'Server merespon dengan halaman HTML (Rute salah / internal server error). Cek Debug Console!',
+        );
+      }
+
+      debugPrint('Response Body Produk: ${response.body}');
+
       if (response.statusCode == 200) {
-        return json.decode(response.body);
+        final dynamic responseData = json.decode(response.body);
+
+        List<dynamic> products = [];
+        if (responseData is List) {
+          products = responseData;
+        } else if (responseData is Map && responseData.containsKey('data')) {
+          products = responseData['data'] ?? [];
+        } else if (responseData is Map) {
+          products = responseData['products'] ?? [];
+        }
+
+        return products.map((item) {
+          String rawImage =
+              item['image'] ?? item['foto_produk'] ?? item['foto'] ?? '';
+          if (!rawImage.startsWith('http') && rawImage.isNotEmpty) {
+            item['image'] = '$baseImageUrl$rawImage';
+          }
+          return item;
+        }).toList();
       } else {
-        throw Exception('Gagal memuat produk');
+        throw Exception(
+          'Gagal memuat produk backend. Status: ${response.statusCode}',
+        );
       }
     } catch (e) {
-      throw Exception('Error koneksi: $e');
+      debugPrint('Error pada getAllProducts: $e');
+      rethrow;
     }
   }
 
   // 2. GET: Ambil Detail Produk
   Future<Map<String, dynamic>> getProductDetail(int id) async {
-    final response = await http.get(Uri.parse('$baseUrl/products/$id'));
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal memuat detail produk');
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/products/$id'),
+        headers: {'Accept': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> item = json.decode(response.body);
+        String rawImage = item['image'] ?? '';
+        if (!rawImage.startsWith('http')) {
+          item['image'] = '$baseImageUrl$rawImage';
+        }
+        return item;
+      } else {
+        throw Exception('Gagal memuat detail produk');
+      }
+    } catch (e) {
+      throw Exception('Error detail produk: $e');
     }
   }
 
   // 3. GET: Ambil Semua Kategori
   Future<List<dynamic>> getAllCategories() async {
-    final response = await http.get(Uri.parse('$baseUrl/products/categories'));
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal memuat kategori');
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/categories'),
+        headers: {'Accept': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> responseData = json.decode(response.body);
+        return responseData['data'] ?? [];
+      } else {
+        throw Exception('Gagal memuat kategori');
+      }
+    } catch (e) {
+      throw Exception('Error kategori: $e');
     }
   }
 
   // 4. GET: Ambil Produk berdasarkan Kategori
-  Future<List<dynamic>> getProductsByCategory(String category) async {
-    final response = await http.get(Uri.parse('$baseUrl/products/category/$category'));
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal memuat produk kategori');
+  Future<List<dynamic>> getProductsByCategory(String categoryId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/products/category/$categoryId'),
+        headers: {'Accept': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> responseData = json.decode(response.body);
+        return responseData['data'] ?? [];
+      } else {
+        throw Exception('Gagal memuat produk kategori');
+      }
+    } catch (e) {
+      throw Exception('Error produk kategori: $e');
     }
   }
 
- // 5. POST: Login User (VERSI ROBUST / KEBAL ERROR)
-  Future<Map<String, dynamic>> login(String username, String password) async {
+  // 5. POST: Login User
+  Future<Map<String, dynamic>> login(String email, String password) async {
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/auth/login'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'username': username,
-          'password': password,
-        }),
+        Uri.parse('$baseUrl/login'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: json.encode({'login': email.trim(), 'password': password.trim()}),
       );
 
-      print('Debug Status Code: ${response.statusCode}'); // Cek di console
-      print('Debug Response: ${response.body}');          // Cek di console
-
-      // 1. Decode data dulu
       final Map<String, dynamic> responseData = json.decode(response.body);
 
-      // 2. Syarat Sukses Baru: CEK APAKAH ADA TOKEN?
-      // Jika ada key 'token', kita anggap sukses, berapapun status codenya.
-      if (responseData.containsKey('token')) {
+      if (response.statusCode == 200 &&
+          responseData.containsKey('access_token')) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('access_token', responseData['access_token']);
         return responseData;
       } else {
-        throw Exception('Gagal: Token tidak ditemukan dalam respon');
+        if (responseData.containsKey('errors')) {
+          throw Exception(
+            'Validasi gagal: ${responseData['errors'].toString()}',
+          );
+        }
+        throw Exception(
+          responseData['message'] ?? 'Email atau password salah.',
+        );
       }
     } catch (e) {
-      // Tangkap error koneksi atau error parsing
-      print("Error pada fungsi login: $e");
-      rethrow; // Lempar error ke UI agar muncul SnackBar merah
+      debugPrint("Error pada fungsi login ApiService: $e");
+      rethrow;
     }
   }
 
   // 6. POST: Register User
-  Future<Map<String, dynamic>> register(String email, String username, String password) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/users'),
-      body: {
-        'email': email,
-        'username': username,
-        'password': password,
-      },
-    );
+  Future<Map<String, dynamic>> register({
+    required String name,
+    required String username,
+    required String email,
+    required String phone,
+    required String password,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/register'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: json.encode({
+          'name': name.trim(),
+          'username': username.trim().toLowerCase(),
+          'email': email.trim(),
+          'no_telepon': phone.trim(),
+          'password': password.trim(),
+        }),
+      );
 
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Register gagal');
+      final Map<String, dynamic> responseData = json.decode(response.body);
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        return responseData;
+      } else {
+        if (responseData.containsKey('errors')) {
+          final errors = responseData['errors'] as Map<String, dynamic>;
+          String message = errors.values.map((v) => (v as List).join(', ')).join('\n');
+          throw Exception(message);
+        }
+        throw Exception(responseData['message'] ?? 'Register gagal');
+      }
+    } catch (e) {
+      rethrow;
     }
   }
 
   // 7. GET: Ambil Data User/Profile
   Future<Map<String, dynamic>> getUserProfile(int userId) async {
-    final response = await http.get(Uri.parse('$baseUrl/users/$userId'));
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal memuat profil');
+    try {
+      final headers = await _getHeaders();
+      final response = await http.get(
+        Uri.parse('$baseUrl/profile'),
+        headers: headers,
+      );
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      } else {
+        throw Exception('Gagal memuat profil');
+      }
+    } catch (e) {
+      throw Exception('Error profil: $e');
     }
   }
 
   // 8. PUT: Update User
-  Future<Map<String, dynamic>> updateUser(int userId, Map<String, dynamic> data) async {
-    final response = await http.put(
-      Uri.parse('$baseUrl/users/$userId'),
-      body: json.encode(data),
-    );
-
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal update profil');
-    }
-  }
-
-  // 9. DELETE: Hapus Cart
-  Future<Map<String, dynamic>> deleteCart(int cartId) async {
-    final response = await http.delete(Uri.parse('$baseUrl/carts/$cartId'));
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal menghapus keranjang');
-    }
-  }
-// 11. GET: Ambil Keranjang User (Hanya mengembalikan ID Produk)
-  Future<List<dynamic>> getUserCart(int userId) async {
-    final response = await http.get(Uri.parse('$baseUrl/carts/user/$userId'));
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Gagal memuat keranjang');
-    }
-  }
-  // 10. POST: Checkout (Simulasi)
-  // Perhatikan posisinya: Ada DI DALAM kurung kurawal penutup class
-  Future<Map<String, dynamic>> checkout(int userId, List<Map<String, dynamic>> products) async {
+  Future<Map<String, dynamic>> updateUser(
+    int userId,
+    Map<String, dynamic> data,
+  ) async {
     try {
+      final headers = await _getHeaders();
+      final response = await http.put(
+        Uri.parse('$baseUrl/profile/update'),
+        headers: headers,
+        body: json.encode(data),
+      );
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      } else {
+        throw Exception('Gagal update profil');
+      }
+    } catch (e) {
+      throw Exception('Error update: $e');
+    }
+  }
+
+  // 9. DELETE: Hapus Cart Item
+  Future<Map<String, dynamic>> deleteCart(int cartId) async {
+    try {
+      final headers = await _getHeaders();
+      final response = await http.delete(
+        Uri.parse('$baseUrl/cart/$cartId'),
+        headers: headers,
+      );
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      } else {
+        throw Exception('Gagal menghapus keranjang');
+      }
+    } catch (e) {
+      throw Exception('Error hapus keranjang: $e');
+    }
+  }
+
+  // 11. GET: Ambil Keranjang User
+  Future<List<dynamic>> getUserCart(int userId) async {
+    try {
+      final headers = await _getHeaders();
+      final response = await http.get(
+        Uri.parse('$baseUrl/cart'),
+        headers: headers,
+      );
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> responseData = json.decode(response.body);
+        return responseData['data'] ?? [];
+      } else {
+        throw Exception('Gagal memuat keranjang');
+      }
+    } catch (e) {
+      throw Exception('Error memuat keranjang: $e');
+    }
+  }
+
+  // 10. POST: Checkout
+  Future<Map<String, dynamic>> checkout(
+    int userId,
+    List<Map<String, dynamic>> products,
+  ) async {
+    try {
+      final headers = await _getHeaders();
       final response = await http.post(
-        Uri.parse('$baseUrl/carts'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'userId': userId,
-          'date': DateTime.now().toIso8601String(),
-          'products': products, 
-        }),
+        Uri.parse('$baseUrl/cart'),
+        headers: headers,
+        body: json.encode({'userId': userId, 'products': products}),
       );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -164,5 +339,4 @@ class ApiService {
       throw Exception('Error checkout: $e');
     }
   }
-
-} // <--- KURUNG TUTUP CLASS ADA DI SINI (JANGAN DIHAPUS)
+}
